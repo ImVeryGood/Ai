@@ -5,7 +5,7 @@ set -euo pipefail
 # Open Claw 集成脚本 — 飞书指令 → 打包 → 蒲公英 → 飞书通知
 #
 # 用法:
-#   ./openclaw_build.sh [variant] [description] [chat_id]
+#   ./openclaw_build.sh [variant] [description] [chat_id] [branch]
 # ============================================================
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -37,6 +37,9 @@ parse_variant() {
 VARIANT=$(parse_variant "${1:-}")
 DESCRIPTION="${2:-自动打包 - $(date '+%Y%m%d_%H%M%S')}"
 CHAT_ID="${3:-${FEISHU_CHAT_ID:-}}"
+BRANCH="${4:-}"
+
+export FEISHU_BUILD_BRANCH="${BRANCH}"
 
 LOG_FILE="${SCRIPT_DIR}/build_$(date '+%Y%m%d_%H%M%S').log"
 
@@ -55,6 +58,9 @@ main() {
     log "=========================================="
     log "  Open Claw 自动构建 & 分发流程"
     log "  变体: ${VARIANT}"
+    if [ -n "${BRANCH}" ]; then
+        log "  分支: ${BRANCH}"
+    fi
     log "  描述: ${DESCRIPTION}"
     log "=========================================="
 
@@ -68,7 +74,7 @@ main() {
 
     BUILD_START=$(date +%s)
 
-    APK_PATH=$("${SCRIPT_DIR}/build_apk.sh" "${VARIANT}" 2>&1 | tee -a "${LOG_FILE}" | tail -1)
+    APK_PATH=$("${SCRIPT_DIR}/build_apk.sh" "${VARIANT}" "${BRANCH}" 2>&1 | tee -a "${LOG_FILE}" | tail -1)
 
     BUILD_END=$(date +%s)
     BUILD_DURATION=$(( BUILD_END - BUILD_START ))

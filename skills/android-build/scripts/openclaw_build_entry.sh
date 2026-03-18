@@ -2,6 +2,7 @@
 # ============================================================
 # OpenClaw 打包统一入口脚本
 # 根据用户输入决定是显示卡片还是直接构建
+# 支持 branch:xxx 指定 Git 分支
 # ============================================================
 
 set -euo pipefail
@@ -44,6 +45,17 @@ get_variant() {
     fi
 }
 
+get_branch() {
+    local input="$1"
+    # 未指定 branch 时返回空字符串，避免在 set -euo pipefail 下因 grep 无匹配而退出
+    echo "$input" | grep -oE '(branch|分支):[^ ]+' | head -1 | sed 's/^branch://; s/^分支://' || true
+}
+
+strip_branch_tag() {
+    local input="$1"
+    echo "$input" | sed 's/branch:[^ ]*//g; s/分支:[^ ]*//g' | sed 's/  */ /g; s/^ *//; s/ *$//'
+}
+
 is_simple_build_request() {
     local input="$1"
     local simplified=$(echo "$input" | sed 's/[[:space:]]//g')
@@ -59,17 +71,25 @@ is_simple_build_request() {
 
 main() {
     VARIANT=$(get_variant "$USER_INPUT")
+    BRANCH=$(get_branch "$USER_INPUT")
+    CLEAN_INPUT=$(strip_branch_tag "$USER_INPUT")
 
     if [ -n "$VARIANT" ]; then
-        exec bash "${SCRIPT_DIR}/openclaw_build.sh" "$VARIANT" "$USER_INPUT" "$CHAT_ID"
+        exec bash "${SCRIPT_DIR}/openclaw_build.sh" "$VARIANT" "$CLEAN_INPUT" "$CHAT_ID" "$BRANCH"
     elif is_simple_build_request "$USER_INPUT"; then
         if [ -z "$CHAT_ID" ]; then
-            exec bash "${SCRIPT_DIR}/openclaw_build.sh" "debug" "$USER_INPUT" ""
+            exec bash "${SCRIPT_DIR}/openclaw_build.sh" "debug" "$USER_INPUT" "" ""
         fi
-        exec bash "${SCRIPT_DIR}/send_build_menu.sh" "$CHAT_ID" "请选择要打包的环境"
+        # 先快速返回提示，卡片异步发送，避免会话长时间 typing 导致超时体验
+        (
+            nohup bash "${SCRIPT_DIR}/send_build_menu.sh" "$CHAT_ID" "请选择要打包的环境" \
+                > "${SCRIPT_DIR}/send_build_menu_async.log" 2>&1 &
+        ) >/dev/null 2>&1 || true
+        echo "已发送构建选项卡片，请选择 Debug / Staging / Release 环境开始打包。"
+        exit 0
     else
         echo "❌ 无法识别打包命令: $USER_INPUT"
-        echo "用法: 打包 [debug|staging|release]"
+        echo "用法: 打包 [debug|staging|release] [branch:分支名]"
         exit 1
     fi
 }

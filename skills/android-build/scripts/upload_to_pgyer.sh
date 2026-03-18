@@ -79,11 +79,11 @@ HTTP_CODE=$(
         --form-string "x-cos-security-token=${COS_TOKEN}" \
         --form-string "x-cos-meta-file-name=${APK_FILENAME}" \
         -F "file=@${APK_PATH}" --connect-timeout 30 --max-time 600 2> >(
-            stdbuf -oL tr '\r' '\n' | awk -v step="${UPLOAD_PROGRESS_STEP}" '
+            tr '\r' '\n' | awk -v step="${UPLOAD_PROGRESS_STEP}" '
                 BEGIN { last = -1 }
                 {
-                    if (match($0, /([0-9]+)%/, m)) {
-                        pct = m[1]
+                    if (match($0, /[0-9]+%/)) {
+                        pct = substr($0, RSTART, RLENGTH - 1) + 0
                         bucket = int(pct / step)
                         if (bucket > last) {
                             last = bucket
@@ -98,7 +98,13 @@ HTTP_CODE=$(
         )
 )
 
-if [ "${HTTP_CODE}" -ne 204 ] && [ "${HTTP_CODE}" -lt 200 -o "${HTTP_CODE}" -ge 300 ]; then
+if ! [[ "${HTTP_CODE}" =~ ^[0-9]{3}$ ]]; then
+    echo "❌ 上传失败: 无效 HTTP 状态码: ${HTTP_CODE}"
+    cat "${UPLOAD_RESP}" 2>/dev/null || true
+    exit 1
+fi
+
+if [ "${HTTP_CODE}" -ne 204 ] && { [ "${HTTP_CODE}" -lt 200 ] || [ "${HTTP_CODE}" -ge 300 ]; }; then
     echo "❌ 上传失败, HTTP 状态码: ${HTTP_CODE}"
     cat "${UPLOAD_RESP}" 2>/dev/null
     exit 1
@@ -155,17 +161,22 @@ done
 if [ -z "${BUILD_INFO}" ]; then
     echo "⚠️ 上传成功，但获取发布结果超时"
     RESULT_FILE="${SCRIPT_DIR}/.upload_result.json"
-    cat > "${RESULT_FILE}" <<EOF
-{
-  "status": "uploaded",
-  "app_name": "",
-  "version": "",
-  "build_number": "",
-  "download_url": "",
-  "qrcode_url": "",
-  "description": "${DESCRIPTION}"
+    python3 - "${RESULT_FILE}" "${DESCRIPTION}" <<'PYEOF'
+import json, sys
+result_file = sys.argv[1]
+description = sys.argv[2]
+data = {
+    "status": "uploaded",
+    "app_name": "",
+    "version": "",
+    "build_number": "",
+    "download_url": "",
+    "qrcode_url": "",
+    "description": description,
 }
-EOF
+with open(result_file, "w", encoding="utf-8") as f:
+    json.dump(data, f, ensure_ascii=False, indent=2)
+PYEOF
     echo "${RESULT_FILE}"
     exit 0
 fi
@@ -191,18 +202,34 @@ echo "  二维码: ${APP_QRCODE}"
 echo "============================================"
 
 RESULT_FILE="${SCRIPT_DIR}/.upload_result.json"
-cat > "${RESULT_FILE}" <<EOF
-{
-  "status": "success",
-  "app_name": "${APP_NAME}",
-  "version": "${APP_VERSION}",
-  "version_code": "${APP_VERSION_NO}",
-  "build_number": "${APP_BUILD_VER}",
-  "package": "${APP_PKG}",
-  "download_url": "${DOWNLOAD_URL}",
-  "qrcode_url": "${APP_QRCODE}",
-  "description": "${DESCRIPTION}"
+python3 - "${RESULT_FILE}" \
+    "${APP_NAME}" "${APP_VERSION}" "${APP_VERSION_NO}" "${APP_BUILD_VER}" \
+    "${APP_PKG}" "${DOWNLOAD_URL}" "${APP_QRCODE}" "${DESCRIPTION}" <<'PYEOF'
+import json, sys
+(
+    result_file,
+    app_name,
+    app_version,
+    version_code,
+    build_number,
+    package_name,
+    download_url,
+    qrcode_url,
+    description,
+) = sys.argv[1:]
+data = {
+    "status": "success",
+    "app_name": app_name,
+    "version": app_version,
+    "version_code": version_code,
+    "build_number": build_number,
+    "package": package_name,
+    "download_url": download_url,
+    "qrcode_url": qrcode_url,
+    "description": description,
 }
-EOF
+with open(result_file, "w", encoding="utf-8") as f:
+    json.dump(data, f, ensure_ascii=False, indent=2)
+PYEOF
 
 echo "${RESULT_FILE}"

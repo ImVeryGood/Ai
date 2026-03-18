@@ -3,15 +3,17 @@ set -euo pipefail
 
 # ============================================================
 # Android APK 打包脚本
-# 用法: ./build_apk.sh [variant]
+# 用法: ./build_apk.sh [variant] [branch]
 #   variant: unsecureDebug / unsecureStaging / unsecureRelease
 #            secureDebug / secureStaging / secureRelease
+#   branch:  Git 分支名（可选，不传则使用当前分支）
 # ============================================================
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/config.env"
 
 VARIANT="${1:-${DEFAULT_BUILD_VARIANT}}"
+BRANCH="${2:-}"
 
 # 直接根据变体映射到 Gradle task，避免字符串拼接出错
 case "${VARIANT}" in
@@ -59,6 +61,15 @@ echo "  BuildType: ${BUILD_TYPE}"
 echo "============================================"
 
 cd "${PROJECT_ROOT}"
+
+# 切换到指定分支（如果提供了 branch 参数）
+if [ -n "${BRANCH}" ]; then
+    echo "[0/2] 切换到分支: ${BRANCH}..."
+    git fetch origin 2>&1 || true
+    git checkout "${BRANCH}" 2>&1 || git checkout -b "${BRANCH}" "origin/${BRANCH}" 2>&1
+    git pull origin "${BRANCH}" 2>&1 || true
+    echo "  当前分支: $(git branch --show-current)"
+fi
 
 echo "[1/2] 开始构建 APK..."
 echo "  执行任务: :app:${ASSEMBLE_TASK}"

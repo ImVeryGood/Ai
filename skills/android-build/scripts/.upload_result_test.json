@@ -1,0 +1,9 @@
+{
+  "status": "success",
+  "app_name": "MATA APP DEV",
+  "version": "1.7.6",
+  "build_number": "97",
+  "download_url": "https://www.pgyer.com/mataappdev",
+  "qrcode_url": "https://example.com/q.png",
+  "description": "{\"variant\":\"debug\"} 修复登录"
+}

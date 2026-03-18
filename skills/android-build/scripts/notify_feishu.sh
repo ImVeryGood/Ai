@@ -95,6 +95,39 @@ print(json.dumps({'content': sys.argv[1]}, ensure_ascii=False))
         -d "${update_body}" > /dev/null 2>&1 || true
 }
 
+upload_image_from_url() {
+    local image_url="$1"
+    [ -n "${image_url}" ] || return 1
+
+    local token
+    token=$(get_tenant_token) || return 1
+
+    local tmp_img
+    tmp_img=$(mktemp /tmp/feishu_qrcode.XXXXXX.png)
+    if ! curl -fsSL "${image_url}" -o "${tmp_img}"; then
+        rm -f "${tmp_img}"
+        return 1
+    fi
+
+    local resp
+    resp=$(curl -s -X POST \
+        "https://open.feishu.cn/open-apis/im/v1/images" \
+        -H "Authorization: Bearer ${token}" \
+        -F "image_type=message" \
+        -F "image=@${tmp_img}")
+
+    rm -f "${tmp_img}"
+
+    echo "${resp}" | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+if d.get('code') == 0:
+    print(d.get('data', {}).get('image_key', ''))
+else:
+    sys.exit(1)
+" 2>/dev/null
+}
+
 # ──────────────────────────────────────────
 # Card JSON builder (Python)
 # ──────────────────────────────────────────
@@ -117,6 +150,7 @@ DISPLAY = {
     'secureRelease': 'Release 加固包',
 }
 display = DISPLAY.get(variant, variant)
+branch = os.environ.get('FEISHU_BUILD_BRANCH', '')
 now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
 
 OK   = '✅'
@@ -127,10 +161,12 @@ FAIL = '❌'
 def dur_text(s):
     return f' ({s}s)' if s else ''
 
+branch_text = f'  (分支: {branch})' if branch else ''
+
 def steps_for_state():
     if state == 'init':
         return [
-            f'{OK} 选择构建环境: {display}',
+            f'{OK} 选择构建环境: {display}{branch_text}',
             f'{RUN} 准备构建...',
             f'{WAIT} 构建 APK',
             f'{WAIT} 上传到蒲公英',
@@ -138,7 +174,7 @@ def steps_for_state():
         ]
     if state == 'building':
         return [
-            f'{OK} 选择构建环境: {display}',
+            f'{OK} 选择构建环境: {display}{branch_text}',
             f'{OK} 准备构建',
             f'{RUN} 构建 APK 中...',
             f'{WAIT} 上传到蒲公英',
@@ -147,7 +183,7 @@ def steps_for_state():
     if state == 'build_done':
         d = extras[0] if extras else ''
         return [
-            f'{OK} 选择构建环境: {display}',
+            f'{OK} 选择构建环境: {display}{branch_text}',
             f'{OK} 构建 APK 完成{dur_text(d)}',
             f'{RUN} 准备上传...',
             f'{WAIT} 等待发布',
@@ -156,7 +192,7 @@ def steps_for_state():
         msg = extras[0] if extras else '上传中...'
         d   = extras[1] if len(extras) > 1 else ''
         return [
-            f'{OK} 选择构建环境: {display}',
+            f'{OK} 选择构建环境: {display}{branch_text}',
             f'{OK} 构建 APK 完成{dur_text(d)}',
             f'{RUN} 上传到蒲公英: {msg}',
             f'{WAIT} 等待发布',
@@ -165,14 +201,14 @@ def steps_for_state():
         msg = extras[0] if extras else '处理中...'
         d   = extras[1] if len(extras) > 1 else ''
         return [
-            f'{OK} 选择构建环境: {display}',
+            f'{OK} 选择构建环境: {display}{branch_text}',
             f'{OK} 构建 APK 完成{dur_text(d)}',
             f'{OK} 上传到蒲公英',
             f'{RUN} 发布: {msg}',
         ]
     if state == 'success':
         return [
-            f'{OK} 选择构建环境: {display}',
+            f'{OK} 选择构建环境: {display}{branch_text}',
             f'{OK} 构建 APK',
             f'{OK} 上传到蒲公英',
             f'{OK} 发布完成',
@@ -181,12 +217,12 @@ def steps_for_state():
         fail_step = extras[1] if len(extras) > 1 else 'build'
         if fail_step == 'upload':
             return [
-                f'{OK} 选择构建环境: {display}',
+                f'{OK} 选择构建环境: {display}{branch_text}',
                 f'{OK} 构建 APK',
                 f'{FAIL} 上传到蒲公英失败',
             ]
         return [
-            f'{OK} 选择构建环境: {display}',
+            f'{OK} 选择构建环境: {display}{branch_text}',
             f'{FAIL} 构建 APK 失败',
         ]
     if state == 'progress':
@@ -194,13 +230,13 @@ def steps_for_state():
         d   = extras[1] if len(extras) > 1 else ''
         if '[3/3]' in msg:
             return [
-                f'{OK} 选择构建环境: {display}',
+                f'{OK} 选择构建环境: {display}{branch_text}',
                 f'{OK} 构建 APK 完成{dur_text(d)}',
                 f'{OK} 上传到蒲公英',
                 f'{RUN} {msg}',
             ]
         return [
-            f'{OK} 选择构建环境: {display}',
+            f'{OK} 选择构建环境: {display}{branch_text}',
             f'{OK} 构建 APK 完成{dur_text(d)}',
             f'{RUN} {msg}',
             f'{WAIT} 等待发布',
@@ -236,22 +272,43 @@ if state == 'success' and extras:
     version      = result.get('version', '')
     build_num    = result.get('build_number', '')
     download_url = result.get('download_url', '')
+    qrcode_url   = result.get('qrcode_url', '')
+    description  = result.get('description', '')
+    qrcode_img_key = os.environ.get('FEISHU_QRCODE_IMG_KEY', '')
+
+    version_text = version if version else '未知'
+    if build_num:
+        version_text = f'{version_text} ({build_num})'
+    desc_text = description if description else '-'
 
     elements.append({'tag': 'hr'})
     elements.append({'tag': 'div', 'fields': [
         {'is_short': True, 'text': {'tag': 'lark_md', 'content': f'**应用名称**\n{app_name}'}},
-        {'is_short': True, 'text': {'tag': 'lark_md', 'content': f'**版本号**\n{version} ({build_num})'}},
+        {'is_short': True, 'text': {'tag': 'lark_md', 'content': f'**版本号**\n{version_text}'}},
     ]})
     elements.append({'tag': 'div', 'fields': [
         {'is_short': True, 'text': {'tag': 'lark_md', 'content': f'**构建变体**\n{display}'}},
         {'is_short': True, 'text': {'tag': 'lark_md', 'content': f'**总耗时**\n{total_dur}s' if total_dur else f'**完成时间**\n{now}'}},
     ]})
+    elements.append({'tag': 'div', 'text': {'tag': 'lark_md', 'content': f'**构建描述**\n{desc_text}'}})
     if download_url:
         elements.append({'tag': 'action', 'actions': [{
             'tag': 'button',
             'text': {'tag': 'plain_text', 'content': '📱 点击下载'},
             'type': 'primary',
             'url': download_url,
+        }]})
+    if qrcode_img_key:
+        elements.append({'tag': 'img',
+            'img_key': qrcode_img_key,
+            'alt': {'tag': 'plain_text', 'content': '扫码下载二维码'}
+        })
+    elif qrcode_url:
+        elements.append({'tag': 'action', 'actions': [{
+            'tag': 'button',
+            'text': {'tag': 'plain_text', 'content': '🔳 查看二维码'},
+            'type': 'default',
+            'url': qrcode_url,
         }]})
     elements.append({'tag': 'note', 'elements': [
         {'tag': 'plain_text', 'content': f'蒲公英分发 | 完成时间: {now}'}
@@ -363,8 +420,17 @@ case "${STATUS}" in
         TOTAL_DURATION="${3:-}"
         if [ -f "${MSGID_FILE}" ]; then
             MSG_ID=$(cat "${MSGID_FILE}")
+            FEISHU_QRCODE_IMG_KEY=""
+            if [ -f "${RESULT_FILE}" ]; then
+                QRCODE_URL=$(python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print(d.get('qrcode_url',''))" "${RESULT_FILE}" 2>/dev/null || echo "")
+                if [ -n "${QRCODE_URL}" ]; then
+                    FEISHU_QRCODE_IMG_KEY=$(upload_image_from_url "${QRCODE_URL}" 2>/dev/null || echo "")
+                fi
+            fi
+            export FEISHU_QRCODE_IMG_KEY
             CARD_JSON=$(build_card_json "success" "${VARIANT}" "${RESULT_FILE}" "${TOTAL_DURATION}")
             update_card_msg "${MSG_ID}" "${CARD_JSON}"
+            unset FEISHU_QRCODE_IMG_KEY
             rm -f "${MSGID_FILE}"
             echo "✅ 进度卡片已更新为成功" >&2
         fi
